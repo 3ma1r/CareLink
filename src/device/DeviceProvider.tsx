@@ -101,7 +101,9 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
       else {
         const nextDevice = { ...testDevice, last_contact_at: state === 'awaiting' ? null : state === 'offline' ? new Date(Date.now() - 300_000).toISOString() : now() }
         setDevice(nextDevice)
-        setMeasurements(state === 'awaiting' ? [] : [testMeasurement(nextDevice.id)])
+        const sample = testMeasurement(nextDevice.id)
+        if (state === 'contact-stale') sample.measured_at = new Date(Date.now() - 600_000).toISOString()
+        setMeasurements(state === 'awaiting' || state === 'contact-only' ? [] : [sample])
       }
       setAlerts([]); setPersonalizedBaselines([]); setPersonalizedInsights([])
       setSummarySnapshot(null); setSummaryLoading(false)

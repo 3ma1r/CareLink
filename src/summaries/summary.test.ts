@@ -242,7 +242,7 @@ describe('CareLink deterministic health summaries', () => {
   it('uses the same accepted-value filters as the versioned Part 1 SQL', () => {
     const sql = readFileSync(
       new URL(
-        '../../supabase/migrations/20260927160000_carelink_ai_part1_personalized_insights.sql',
+        '../../supabase/migrations/20260927173429_carelink_ai_part1_personalized_insights.sql',
         import.meta.url,
       ),
       'utf8',

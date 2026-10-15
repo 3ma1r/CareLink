@@ -132,6 +132,7 @@ CareLinkUploader careLinkUploader;
 
 
 
+
 // ============================================================
 
 // I2C
@@ -732,6 +733,43 @@ volatile unsigned long beatCount = 0;
 
 
 
+// Called only by the Arduino/display loop, never from the HTTPS worker.
+bool showPairingScreen() {
+  const CareLinkUploader::Display view=careLinkUploader.display();
+  if(view.phase==CareLinkPairing::Phase::Paired && !view.complete) return false;
+  if(alertScreenActive) return true;
+  Wire.setClock(SLOW_I2C_CLOCK);
+  u8g2.clearBuffer();
+  const int shift=(millis()/30000)%3-1;
+  auto centered=[&](const char* text,int y) { u8g2.drawStr((128-u8g2.getStrWidth(text))/2+shift,y+shift,text); };
+  u8g2.setFont(u8g2_font_6x10_tf);
+  if(view.complete) {
+    u8g2.setFont(u8g2_font_helvB14_tf); centered("PAIRING",25); centered("COMPLETE",49);
+  } else if(view.phase==CareLinkPairing::Phase::Unpaired) {
+    centered("PAIR CARELINK",12);
+    if(view.code[0]) {
+      String id=String("ID: ")+CARELINK_DEVICE_ID; u8g2.drawStr(5+shift,25+shift,id.c_str());
+      u8g2.setFont(u8g2_font_helvB14_tf); centered(view.code,46);
+      char expiry[24]; snprintf(expiry,sizeof(expiry),"Expires: %02lu:%02lu",view.remaining/60,view.remaining%60);
+      u8g2.setFont(u8g2_font_6x10_tf); centered(expiry,61);
+    } else {
+      centered(WiFi.status()==WL_CONNECTED ? "Session unavailable" : "Wi-Fi required",34);
+      centered("Retrying safely...",54);
+    }
+  } else if(view.phase==CareLinkPairing::Phase::StorageError) {
+    centered("QUEUE PAUSED",14); centered("Check storage",36); centered("Do not erase",56);
+  } else if(view.phase==CareLinkPairing::Phase::AuthError) {
+    centered("CARELINK",14); centered("Check device setup",36); centered("Authentication error",56);
+  } else if(view.phase==CareLinkPairing::Phase::Legacy || view.phase==CareLinkPairing::Phase::Activating) {
+    centered("CARELINK UPGRADE",14);
+    centered(view.phase==CareLinkPairing::Phase::Legacy ? "Draining old queue" : "Activating protocol",36);
+    centered("Capture paused",56);
+  } else {
+    centered("CARELINK",20); centered("Connecting...",43);
+  }
+  u8g2.sendBuffer(); return true;
+}
+
 void runActivityStage();
 
 void runVitalsStage();
@@ -749,6 +787,7 @@ void showVitalsCollectingScreen();
 void showVitalsResultsScreen();
 
 void showHomeScreen();
+bool showPairingScreen();
 
 void showAlertScreen();
 
@@ -1365,6 +1404,11 @@ void serviceGPS() {
 
 
 void serviceNetworkLight() {
+  // Consume GPS UART without the verbose diagnostic path during pulse acquisition.
+  while (GPSSerial.available() > 0) gps.encode(GPSSerial.read());
+  if (gps.location.isValid() && gps.location.age() < 10000) {
+    latitude=gps.location.lat(); longitude=gps.location.lng(); gpsHasFix=true;
+  }
 
 
 
@@ -1659,6 +1703,7 @@ void showAlertScreen() {
 
 
 void showActivityScreen() {
+  if (!alertScreenActive && showPairingScreen()) return;
 
 
 
@@ -1853,6 +1898,7 @@ void showActivityScreen() {
 
 
 void showVitalsPreparingScreen() {
+  if (!alertScreenActive && showPairingScreen()) return;
 
 
 
@@ -1985,6 +2031,7 @@ void showVitalsPreparingScreen() {
 
 
 void showVitalsCollectingScreen() {
+  if (!alertScreenActive && showPairingScreen()) return;
 
 
 
@@ -2117,6 +2164,7 @@ void showVitalsCollectingScreen() {
 
 
 void showVitalsResultsScreen() {
+  if (!alertScreenActive && showPairingScreen()) return;
 
 
 
@@ -2387,6 +2435,7 @@ void showVitalsResultsScreen() {
 
 
 void showHomeScreen() {
+  if (!alertScreenActive && showPairingScreen()) return;
 
 
 
@@ -4051,6 +4100,8 @@ float medianAbsoluteDeviation(
 
 
 void runVitalsStage() {
+  if (!careLinkUploader.canCapture()) return;
+  const uint32_t cycleGeneration=careLinkUploader.captureGeneration();
 
 
 
@@ -4125,6 +4176,7 @@ void runVitalsStage() {
     FINGER_PREPARE_MS
 
   ) {
+    if (!careLinkUploader.canCapture() || careLinkUploader.captureGeneration()!=cycleGeneration) { showPairingScreen(); return; }
 
 
 
@@ -4395,6 +4447,11 @@ void runVitalsStage() {
     fullDuration
 
   ) {
+    if (!careLinkUploader.canCapture() || careLinkUploader.captureGeneration()!=cycleGeneration) {
+      if (poxReady) pox.shutdown();
+      Wire.setClock(SLOW_I2C_CLOCK);
+      showPairingScreen(); return;
+    }
 
 
 
@@ -5576,7 +5633,8 @@ void runVitalsStage() {
 
     latitude,
 
-    longitude
+    longitude,
+    cycleGeneration
 
   );
 
@@ -5789,6 +5847,7 @@ void runVitalsStage() {
     VITALS_RESULT_MS
 
   ) {
+    if (!careLinkUploader.canCapture()) { showPairingScreen(); return; }
 
 
 
@@ -8166,10 +8225,10 @@ void loop() {
 
 
 
-  runVitalsStage();
+  if (careLinkUploader.canCapture()) runVitalsStage();
 
 
 
-  runHomeStage();
+  if (careLinkUploader.canCapture()) runHomeStage();
 
 }

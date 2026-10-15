@@ -48,7 +48,7 @@ const keys: Metric[] = ['heartRate', 'spo2', 'temperature']
 const storedKey = { heartRate: 'heart_rate', spo2: 'spo2', temperature: 'temperature' } as const
 const resolution = { heartRate: 1, spo2: 1, temperature: 0.1 } as const
 // Value-acceptance bounds mirror the versioned Part 1 metric config in
-// 20260927160000_carelink_ai_part1_personalized_insights.sql. They are filters,
+// 20260927173429_carelink_ai_part1_personalized_insights.sql. They are filters,
 // not anomaly, health-alert, readiness or resolution thresholds.
 export const PART1_ACCEPTED_RANGES = {
   heartRate: [30, 220],

@@ -1,5 +1,8 @@
 project_id = "carelink"
 
+[functions.device-pairing-state]
+verify_jwt = false
+
 [functions.pair-device]
 verify_jwt = false
 

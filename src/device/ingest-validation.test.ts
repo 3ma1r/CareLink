@@ -14,6 +14,12 @@ const valid = {
 }
 
 describe('device-ingest Stage 5A validation', () => {
+  it('accepts legacy omission or an integer capture generation, never coercing invalid values', () => {
+    expect(validReading({ ...valid, pairing_generation: 1 })).toBe(true)
+    expect(validReading({ ...valid, pairing_generation: 2147483647 })).toBe(true)
+    for (const generation of [null, 0, -1, 1.5, '1', true, 2147483648, Number.NaN])
+      expect(validReading({ ...valid, pairing_generation: generation })).toBe(false)
+  })
   it('keeps existing packets compatible and accepts a boolean confirmed fall', () => {
     expect(validReading(valid)).toBe(true)
     expect(validReading({ ...valid, confirmed_fall: false })).toBe(true)

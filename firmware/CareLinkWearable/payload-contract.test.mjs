@@ -11,6 +11,7 @@ function measurement(index, includeGps = false) {
   const value = {
     message_id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
     measured_at: capturedAt,
+    pairing_generation: 1,
     heart_rate: null,
     spo2: null,
     sensor_temperature: null,
@@ -27,7 +28,7 @@ function measurement(index, includeGps = false) {
 
 function payload(count) {
   return {
-    firmware_version: 'carelink-stage4-1.0.0',
+    firmware_version: 'carelink-pairing-1.0.0',
     measurements: Array.from({ length: count }, (_, index) => measurement(index + 1)),
   }
 }
@@ -48,6 +49,7 @@ test('one-reading and maximum firmware batches match the ingestion envelope', ()
       assert.equal(reading.spo2, null)
       assert.equal(reading.sensor_temperature, null)
       assert.equal(reading.movement, null)
+      assert.equal(reading.pairing_generation, 1)
       assert.equal(reading.heart_rate_quality, 'missing')
       assert.equal(reading.spo2_quality, 'missing')
       assert.equal(reading.temperature_quality, 'missing')
@@ -97,5 +99,5 @@ test('uploader retains persistence, bounds, and verified TLS configuration', () 
   assert.match(uploader, /client\.setCACert\(CARELINK_ROOT_CA\)/)
   assert.doesNotMatch(uploader, /setInsecure/)
   assert.match(uploader, /if \(gpsValid[\s\S]*!\(latitude == 0\.0 && longitude == 0\.0\)/)
-  assert.match(uploader, /dropFirst\(rows\.size\(\)\)/)
+  assert.match(uploader, /dropAcknowledged\(rows\)/)
 })

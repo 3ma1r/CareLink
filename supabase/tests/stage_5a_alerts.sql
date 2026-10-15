@@ -47,6 +47,7 @@ begin
     when p_hr_quality='good' and p_spo2_quality='good' and p_temp_quality='good' then 'good'
     else 'unstable' end;
   payload:=jsonb_build_object(
+    'pairing_generation',1,
     'message_id',p_message_id,'measured_at',p_at,'heart_rate',p_hr,'spo2',p_spo2,
     'sensor_temperature',p_temp,'movement',10,'quality',row_quality,'confirmed_fall',p_fall
   );
@@ -173,11 +174,11 @@ begin
   -- 22. A mixed, out-of-order five-reading batch is analyzed in measurement order.
   t:=t+interval '2 hours';
   select public.ingest_carelink_measurements(c.device_identifier,c.device_credential,'stage5a-test',jsonb_build_array(
-    jsonb_build_object('message_id','s5-batch-0000005','measured_at',t+interval '4 minute','heart_rate',72,'spo2',97,'sensor_temperature',39,'quality','good','heart_rate_quality','good','spo2_quality','good','temperature_quality','good'),
-    jsonb_build_object('message_id','s5-batch-0000001','measured_at',t,'heart_rate',72,'spo2',97,'sensor_temperature',36.5,'quality','good','heart_rate_quality','good','spo2_quality','good','temperature_quality','good'),
-    jsonb_build_object('message_id','s5-batch-0000003','measured_at',t+interval '2 minute','heart_rate',45,'spo2',97,'sensor_temperature',36.5,'quality','unstable','heart_rate_quality','unstable','spo2_quality','good','temperature_quality','good'),
-    jsonb_build_object('message_id','s5-batch-0000002','measured_at',t+interval '1 minute','heart_rate',73,'spo2',97,'sensor_temperature',36.5,'quality','good','heart_rate_quality','good','spo2_quality','good','temperature_quality','good'),
-    jsonb_build_object('message_id','s5-batch-0000004','measured_at',t+interval '3 minute','heart_rate',72,'spo2',97,'sensor_temperature',38.5,'quality','good','heart_rate_quality','good','spo2_quality','good','temperature_quality','good')
+    jsonb_build_object('pairing_generation',1,'message_id','s5-batch-0000005','measured_at',t+interval '4 minute','heart_rate',72,'spo2',97,'sensor_temperature',39,'quality','good','heart_rate_quality','good','spo2_quality','good','temperature_quality','good'),
+    jsonb_build_object('pairing_generation',1,'message_id','s5-batch-0000001','measured_at',t,'heart_rate',72,'spo2',97,'sensor_temperature',36.5,'quality','good','heart_rate_quality','good','spo2_quality','good','temperature_quality','good'),
+    jsonb_build_object('pairing_generation',1,'message_id','s5-batch-0000003','measured_at',t+interval '2 minute','heart_rate',45,'spo2',97,'sensor_temperature',36.5,'quality','unstable','heart_rate_quality','unstable','spo2_quality','good','temperature_quality','good'),
+    jsonb_build_object('pairing_generation',1,'message_id','s5-batch-0000002','measured_at',t+interval '1 minute','heart_rate',73,'spo2',97,'sensor_temperature',36.5,'quality','good','heart_rate_quality','good','spo2_quality','good','temperature_quality','good'),
+    jsonb_build_object('pairing_generation',1,'message_id','s5-batch-0000004','measured_at',t+interval '3 minute','heart_rate',72,'spo2',97,'sensor_temperature',38.5,'quality','good','heart_rate_quality','good','spo2_quality','good','temperature_quality','good')
   )) into r;
   if (r->>'inserted')::int<>5 or not exists(select 1 from public.care_alerts a join public.device_measurements m on m.id=a.source_measurement_id
     where a.rule_id='temperature_high' and m.message_id='s5-batch-0000005') then raise exception 'mixed batch analysis failed'; end if;

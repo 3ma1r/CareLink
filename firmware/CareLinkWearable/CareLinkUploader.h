@@ -9,20 +9,47 @@
 #include <time.h>
 #include <algorithm>
 #include <vector>
+#include <Preferences.h>
+#include <atomic>
+#include "CareLinkPairing.h"
+#include "CareLinkResponse.h"
+#include "CareLinkIngestDiagnostics.h"
+#include "CareLinkPublicConfig.h"
 #include "carelink_root_ca.h"
 #include "secrets.h"
 
 class CareLinkUploader {
  public:
-  static constexpr const char* FIRMWARE_VERSION = "carelink-stage4-1.0.0";
+  static constexpr const char* FIRMWARE_VERSION = "carelink-pairing-1.0.0";
+  struct Display { CareLinkPairing::Phase phase; uint32_t generation; char code[7]; uint32_t remaining; bool complete; };
+  bool canCapture() {
+    return captureAllowed_.load();
+  }
+  uint32_t captureGeneration() const { return captureGeneration_.load(); }
+  Display display() {
+    Display view = {CareLinkPairing::Phase::Connecting,0,{},0,false};
+    if (!ready_) { view.phase=CareLinkPairing::Phase::StorageError; return view; }
+    if(xSemaphoreTake(mutex_,0)!=pdTRUE) {
+      if(canCapture()) view.phase=CareLinkPairing::Phase::Paired;
+      return view;
+    }
+    view.phase=protocol_.phase; view.generation=protocol_.durable.generation;
+    uint32_t elapsed=millis()-codeReceived_;
+    if (WiFi.status()==WL_CONNECTED && view.phase==CareLinkPairing::Phase::Unpaired &&
+        codeLife_>elapsed && time(nullptr)<codeExpires_) {
+      memcpy(view.code,code_,sizeof(code_)); view.remaining=(codeLife_-elapsed)/1000;
+    }
+    view.complete=completeAt_ && millis()-completeAt_<2000 && protocol_.capture();
+    give(); return view;
+  }
 
   void begin() {
-    if (!LittleFS.begin(true)) {
+    if (!LittleFS.begin(false)) {
       Serial.println("[CareLink] LittleFS unavailable; uploads disabled.");
       return;
     }
-    if (!LittleFS.exists(QUEUE_PATH) && LittleFS.exists(BACKUP_PATH))
-      LittleFS.rename(BACKUP_PATH, QUEUE_PATH);
+    if (!LittleFS.exists(QUEUE_PATH) && LittleFS.exists(BACKUP_PATH) &&
+        !LittleFS.rename(BACKUP_PATH, QUEUE_PATH)) return;
     mutex_ = xSemaphoreCreateMutex();
     ready_ = mutex_ != nullptr;
     if (!ready_) {
@@ -31,16 +58,24 @@ class CareLinkUploader {
     }
     Serial.printf("[CareLink] Durable queue ready: %u pending, %lu overflow drops.\n",
                   queueSize(), overflowDrops());
-    auditQueuedRows(firstRows(BATCH_SIZE));
-    xTaskCreatePinnedToCore(taskEntry, "carelink-upload", 12288, this, 1, nullptr, 0);
+    if (!preferences_.begin("carelink-pair",false)) { fault(); return; }
+    if (preferences_.isKey("protocol")) {
+      CareLinkPairing::Durable saved;
+      if (preferences_.getBytesLength("protocol")!=sizeof(saved) ||
+          preferences_.getBytes("protocol",&saved,sizeof(saved))!=sizeof(saved) || !saved.valid()) { fault(); return; }
+      protocol_.durable=saved;
+    }
+    if (xTaskCreatePinnedToCore(taskEntry, "carelink-upload", 16384, this, 1, nullptr, 0)!=pdPASS) fault();
   }
 
   void enqueue(float heartRate, bool heartRateCalculated, bool heartRateStable,
                float spo2, bool spo2Calculated, bool spo2Stable,
                float temperature, bool temperatureCalculated, bool temperatureStable,
                float movement, bool movementValid,
-               bool gpsValid, double latitude, double longitude) {
-    if (!ready_) return;
+               bool gpsValid, double latitude, double longitude, uint32_t cycleGeneration) {
+    if (!canCapture()) return;
+    take(); const uint32_t captureGeneration=protocol_.durable.generation; give();
+    if(cycleGeneration!=captureGeneration) return; // Never relabel a vitals cycle begun by the former owner.
     time_t captured = time(nullptr);
     if (captured < 1700000000) {
       Serial.println("[CareLink] Measurement not queued: clock is not synchronized.");
@@ -60,6 +95,7 @@ class CareLinkUploader {
     JsonDocument measurement;
     measurement["message_id"] = messageId;
     measurement["measured_at"] = timestamp;
+    measurement["pairing_generation"] = captureGeneration;
     if (heartRateAvailable) measurement["heart_rate"] = heartRate;
     else measurement["heart_rate"] = nullptr;
     if (spo2Available) measurement["spo2"] = spo2;
@@ -87,7 +123,7 @@ class CareLinkUploader {
     }
     String line;
     serializeJson(measurement, line);
-    appendBounded(line);
+    appendBounded(line,captureGeneration);
   }
 
  private:
@@ -101,33 +137,160 @@ class CareLinkUploader {
   static constexpr uint32_t AUTH_RETRY_MS = 900000;
   SemaphoreHandle_t mutex_ = nullptr;
   bool ready_ = false;
+  Preferences preferences_;
+  CareLinkPairing::Protocol protocol_;
+  char code_[7] = {};
+  uint32_t codeReceived_=0,codeLife_=0,completeAt_=0;
+  time_t codeExpires_=0;
+  uint32_t retryAfter_=0;
+  CareLinkResponse::Error bodyError_=CareLinkResponse::Error::None;
+  std::atomic<bool> storageFailed_{false};
+  std::atomic<bool> captureAllowed_{false};
+  std::atomic<uint32_t> captureGeneration_{0};
+  static constexpr uint32_t POLL_MS=20000;
+
+  void clearCode() { memset(code_,0,sizeof(code_)); codeLife_=0; codeExpires_=0; }
+  void fault() { storageFailed_=true; captureAllowed_=false; protocol_.phase=CareLinkPairing::Phase::StorageError; protocol_.uploadVerified=false; clearCode(); }
+  bool persist() {
+    protocol_.durable.seal();
+    CareLinkPairing::Durable saved;
+    if (preferences_.getBytesLength("protocol")==sizeof(saved) &&
+        preferences_.getBytes("protocol",&saved,sizeof(saved))==sizeof(saved) &&
+        !memcmp(&saved,&protocol_.durable,sizeof(saved))) return true;
+    return preferences_.putBytes("protocol",&protocol_.durable,sizeof(protocol_.durable))==sizeof(protocol_.durable);
+  }
 
   static void taskEntry(void* argument) {
     static_cast<CareLinkUploader*>(argument)->taskLoop();
   }
 
   void taskLoop() {
-    uint32_t backoff = INITIAL_RETRY_MS;
-    bool clockReported = false;
+    uint32_t backoff=INITIAL_RETRY_MS, nextState=0, nextUpload=0;
+    bool online=false;
     for (;;) {
-      if (!clockReported && time(nullptr) >= 1700000000) {
-        Serial.println("[CareLink] UTC clock synchronized.");
-        clockReported = true;
+      if(storageFailed_) { vTaskDelay(pdMS_TO_TICKS(1000)); continue; }
+      uint32_t now=millis(); bool connected=WiFi.status()==WL_CONNECTED;
+      if(!connected) {
+        take(); protocol_.uploadVerified=false; clearCode(); give(); online=false;
+      } else if(time(nullptr)>=1700000000) {
+        if(!online) { nextState=now; online=true; }
+        if(static_cast<int32_t>(now-nextState)>=0) {
+          int result=synchronize(false);
+          uint32_t wait=result==200 ? POLL_MS : result==401 ? AUTH_RETRY_MS :
+            std::max(backoff, retryAfter_) + esp_random()%1000;
+          nextState=millis()+wait;
+          backoff=result==200 ? INITIAL_RETRY_MS : std::min(backoff*2,MAX_RETRY_MS);
+          if(result==200) {
+            take(); bool activate=protocol_.activate(legacyCountUnlocked()); give();
+            if(activate) {
+              take(); protocol_.phase=CareLinkPairing::Phase::Activating; give();
+              // Respect the server's two-second status bound without blocking the sensor loop.
+              vTaskDelay(pdMS_TO_TICKS(2100));
+              result=synchronize(true);
+              nextState=millis()+(result==200 ? POLL_MS : std::max<uint32_t>(INITIAL_RETRY_MS,retryAfter_));
+            }
+          }
+        }
+        take(); bool upload=protocol_.uploadVerified && (protocol_.phase==CareLinkPairing::Phase::Paired ||
+          protocol_.phase==CareLinkPairing::Phase::Legacy); give();
+        if(upload && static_cast<int32_t>(millis()-nextUpload)>=0 && queueSize()) {
+          int result=uploadBatch(); nextUpload=millis()+(result>0 ? 1000 : backoff);
+          if(result<0) backoff=std::min(backoff*2,MAX_RETRY_MS);
+          if(result==-409) nextState=millis();
+          if(result==-401) nextState=millis()+AUTH_RETRY_MS;
+        }
       }
-      if (WiFi.status() != WL_CONNECTED || queueSize() == 0) {
-        vTaskDelay(pdMS_TO_TICKS(2000));
-        continue;
-      }
-      const int result = uploadBatch();
-      if (result > 0) {
-        backoff = INITIAL_RETRY_MS;
-        vTaskDelay(pdMS_TO_TICKS(1000));
-      } else {
-        const uint32_t waitMs = result == -401 ? AUTH_RETRY_MS : backoff + (esp_random() % 2000);
-        backoff = std::min<uint32_t>(backoff * 2, MAX_RETRY_MS);
-        vTaskDelay(pdMS_TO_TICKS(waitMs));
-      }
+      vTaskDelay(pdMS_TO_TICKS(250));
     }
+  }
+
+  int request(const char* url,const String& payload,String& response) {
+    retryAfter_=0;
+    bodyError_=CareLinkResponse::Error::None;
+    CareLinkResponse::BodyClient<WiFiClientSecure> client; client.setCACert(CARELINK_ROOT_CA);
+    client.setHandshakeTimeout(8);
+    HTTPClient http; http.setConnectTimeout(5000); http.setTimeout(5000);
+    if(!http.begin(client,url)) return -1;
+    http.addHeader("Content-Type","application/json");
+    http.addHeader("x-carelink-device-id",CARELINK_DEVICE_ID);
+    http.addHeader("Authorization",String("Device ")+CARELINK_DEVICE_CREDENTIAL);
+    const char* headers[]={"Retry-After"}; http.collectHeaders(headers,1);
+    int status=http.POST(payload);
+    retryAfter_=std::min<uint32_t>(900,std::max<long>(0,http.header("Retry-After").toInt()))*1000;
+    // Read/validate before cleanup; own the String across the later schema parse.
+    client.beginBody();
+    if(status>0 && !CareLinkResponse::read(http,response,bodyError_)) status=-1;
+    if(client.bodyTimedOut()) { bodyError_=CareLinkResponse::Error::Transfer; status=-1; }
+    http.end(); client.stop(); return status;
+  }
+
+  int synchronize(bool activate) {
+    JsonDocument body;
+    if(activate) {
+      take(); body["activate_generation_protocol"]=true;
+      body["expected_generation"]=protocol_.durable.generation; give();
+    } else body.to<JsonObject>();
+    String payload,response; serializeJson(body,payload);
+    const uint32_t started=millis();
+    const int status=request(CARELINK_PAIRING_STATE_URL,payload,response);
+    CareLinkPairing::Response state; JsonDocument decoded;
+    bool valid=status==200 && !deserializeJson(decoded,response) && !decoded.overflowed() &&
+      CareLinkPairing::parse(decoded.as<JsonObjectConst>(),time(nullptr),state);
+    take();
+    if(!valid) {
+      clearCode(); protocol_.uploadVerified=false;
+      if(status==401) { protocol_.phase=CareLinkPairing::Phase::AuthError; captureAllowed_=false; }
+      else if(status==200 || status==409) { protocol_.phase=CareLinkPairing::Phase::Connecting; captureAllowed_=false; }
+      Serial.printf("[CareLink] Pairing retry: HTTP %d; %s.\n",status,CareLinkResponse::reason(bodyError_));
+      give(); return status==200 ? -1 : status;
+    }
+    bool wasUnpaired=protocol_.synchronized && !(protocol_.durable.flags & 1);
+    if(!(canCapture() && state.paired && state.required && state.generation==protocol_.durable.generation))
+      captureAllowed_=false;
+    if(!protocol_.accept(state) || !persist()) { fault(); give(); return -1; }
+    clearCode();
+    // Storage and queue reconciliation precede enabling capture. Mutex prevents partial transitions.
+    reconcileUnlocked(state);
+    if(protocol_.phase!=CareLinkPairing::Phase::StorageError) {
+      if(!state.paired) {
+        time_t seconds=state.expires-time(nullptr);
+        uint32_t ttl=seconds>0 ? static_cast<uint32_t>(seconds)*1000 : 0;
+        uint32_t elapsed=millis()-started;
+        codeLife_=ttl>elapsed+1000 ? std::min<uint32_t>(600000,ttl-elapsed-1000) : 0;
+        codeReceived_=millis(); codeExpires_=state.expires; memcpy(code_,state.code,7);
+        Serial.println("[CareLink] Pairing session available (RAM/OLED only).");
+      } else if(wasUnpaired && protocol_.capture()) completeAt_=millis();
+      Serial.printf("[CareLink] State synchronized: %s, generation %lu.\n",state.paired ? "paired" : "unpaired",state.generation);
+      if(activate && state.required && state.paired) Serial.println("[CareLink] Protocol activation confirmed.");
+    }
+    bool healthy=protocol_.phase!=CareLinkPairing::Phase::StorageError;
+    captureGeneration_=protocol_.durable.generation;
+    captureAllowed_=healthy && protocol_.capture();
+    give(); return healthy ? 200 : -1;
+  }
+
+  size_t legacyCountUnlocked() {
+    size_t count=0;
+    for(const String& row:readRowsUnlocked()) { JsonDocument doc; if(!deserializeJson(doc,row) && doc["pairing_generation"].isUnbound()) ++count; }
+    return count;
+  }
+  void reconcileUnlocked(const CareLinkPairing::Response& state) {
+    std::vector<String> rows=readRowsUnlocked(), keep;
+    if(protocol_.phase==CareLinkPairing::Phase::StorageError) return;
+    size_t legacy=0;
+    for(const String& row:rows) {
+      JsonDocument doc; uint32_t gen=0;
+      if(deserializeJson(doc,row) || !doc.is<JsonObject>()) continue;
+      JsonObjectConst obj=doc.as<JsonObjectConst>();
+      bool old=obj["pairing_generation"].isUnbound();
+      if(!state.paired || (old && state.required) || (!old && (!CareLinkPairing::generation(obj["pairing_generation"],gen) || gen!=state.generation))) continue;
+      keep.push_back(row); if(old) ++legacy;
+    }
+    if(keep.size()!=rows.size()) {
+      if(!writeRowsUnlocked(keep)) { fault(); return; }
+      Serial.printf("[CareLink] Authenticated transition: %u incompatible/malformed row(s) discarded.\n",rows.size()-keep.size());
+    }
+    Serial.printf("[CareLink] Legacy rows remaining: %u.\n",legacy);
   }
 
   int uploadBatch() {
@@ -140,35 +303,33 @@ class CareLinkUploader {
       const String& row = rows[index];
       JsonDocument measurement;
       if (deserializeJson(measurement, row)) {
-        Serial.println("[CareLink] Corrupt queued row dropped.");
-        removeAt(index);
-        return 1;
+        return -409; // Reconcile only after a new authenticated state response.
       }
+      if(const char* issue=validateQueuedMeasurement(measurement.as<JsonObjectConst>())) {
+        // issue is a local constant, not a row value or a server-provided string.
+        Serial.printf("[CareLink] Queue validation: row=%u count=%u; %s; retained for manual review.\n",index,rows.size(),issue);
+        return -400;
+      }
+      uint32_t gen=0; bool legacy=measurement["pairing_generation"].isUnbound();
+      bool validGen=legacy || CareLinkPairing::generation(measurement["pairing_generation"],gen);
+      take(); bool eligible=validGen && protocol_.eligible(gen,legacy); give();
+      if(!eligible) return -409;
       measurements.add(measurement.as<JsonObject>());
     }
     String payload;
     serializeJson(body, payload);
-    WiFiClientSecure client;
-    client.setCACert(CARELINK_ROOT_CA);
-    HTTPClient http;
-    http.setConnectTimeout(8000);
-    http.setTimeout(10000);
-    if (!http.begin(client, CARELINK_INGEST_URL)) return -1;
-    http.addHeader("Content-Type", "application/json");
-    http.addHeader("x-carelink-device-id", CARELINK_DEVICE_ID);
-    http.addHeader("Authorization", String("Device ") + CARELINK_DEVICE_CREDENTIAL);
-    const int status = http.POST(payload);
-    const String response = http.getString();
-    http.end();
-    client.stop();
+    String response;
+    const int status = request(CARELINK_INGEST_URL,payload,response);
     if (status == 200) {
       JsonDocument result;
       if (!deserializeJson(result, response)) {
+        if(!result["inserted"].is<unsigned int>() || !result["duplicates"].is<unsigned int>()) return -1;
+        if(result["inserted"].as<unsigned int>()>rows.size() || result["duplicates"].as<unsigned int>()>rows.size()) return -1;
         const int inserted = result["inserted"].as<int>();
         const int duplicates = result["duplicates"].as<int>();
         const int accepted = inserted + duplicates;
         if (accepted == static_cast<int>(rows.size())) {
-          dropFirst(rows.size());
+          if(!dropAcknowledged(rows)) return -1;
           Serial.printf("[CareLink] Acknowledged %u measurement(s): %d inserted, %d duplicate.\n",
                         rows.size(), inserted, duplicates);
           return accepted;
@@ -177,42 +338,24 @@ class CareLinkUploader {
       Serial.println("[CareLink] Unexpected success response; queue retained.");
       return -1;
     }
-    logUploadFailure(status, response, rows.size(), payload.length());
-    return status == 401 ? -401 : -1;
+    Serial.printf("[CareLink] Upload retry: HTTP %d; %u row(s) retained.\n",status,rows.size());
+    if(status==400) {
+      JsonDocument decoded;
+      if(!deserializeJson(decoded,response) && !decoded.overflowed() && decoded.is<JsonObject>()) {
+        const auto issue=CareLinkIngestDiagnostics::parse(decoded.as<JsonObjectConst>(),rows.size());
+        Serial.printf("[CareLink] Ingest rejection: code=%s stage=%s field=%s reason=%s row=%d count=%u generation=%lu.\n",
+          issue.code,issue.stage,issue.field,issue.reason,issue.row,rows.size(),captureGeneration_.load());
+      }
+    }
+    if(status==401 || status==409) {
+      take(); protocol_.uploadVerified=false; clearCode();
+      protocol_.phase=status==401 ? CareLinkPairing::Phase::AuthError : CareLinkPairing::Phase::Connecting;
+      captureAllowed_=false;
+      give();
+    }
+    return status == 401 ? -401 : status==409 ? -409 : -1;
   }
 
-  static void logUploadFailure(int status, const String& response,
-                               size_t batchSize, size_t payloadBytes) {
-    Serial.printf("[CareLink] Upload failed (HTTP %d, %u measurement(s), %u bytes); queue retained.\n",
-                  status, batchSize, payloadBytes);
-    if (status < 0) {
-      Serial.printf("[CareLink] Transport error: %s. Check Wi-Fi, DNS, TLS certificate, and endpoint reachability.\n",
-                    HTTPClient::errorToString(status).c_str());
-    } else if (status == 400) {
-      Serial.println("[CareLink] Server rejected the measurement payload. The queued records were not changed.");
-    } else if (status == 401) {
-      Serial.println("[CareLink] Device authentication failed. Check the provisioned device ID and credential.");
-    } else if (status == 413) {
-      Serial.println("[CareLink] Upload batch exceeded the server size limit.");
-    } else if (status == 415) {
-      Serial.println("[CareLink] Server rejected the request content type.");
-    } else if (status >= 500) {
-      Serial.println("[CareLink] Server error; retry backoff is active.");
-    } else {
-      Serial.println("[CareLink] Unexpected server response; retry backoff is active.");
-    }
-    if (!response.isEmpty()) {
-      String safe;
-      const size_t limit = std::min<size_t>(response.length(), 256);
-      safe.reserve(limit);
-      for (size_t index = 0; index < limit; ++index) {
-        const char value = response[index];
-        safe += value >= 32 && value <= 126 ? value : ' ';
-      }
-      Serial.printf("[CareLink] Server response: %s%s\n", safe.c_str(),
-                    response.length() > limit ? "..." : "");
-    }
-  }
 
   static bool nullableNumberInRange(JsonVariantConst value, double minimum, double maximum) {
     if (value.isNull()) return true;
@@ -284,34 +427,19 @@ class CareLinkUploader {
     return nullptr;
   }
 
-  static void auditQueuedRows(const std::vector<String>& rows) {
-    if (rows.empty()) return;
-    Serial.printf("[CareLink] Auditing oldest upload batch: %u measurement(s).\n", rows.size());
-    for (size_t index = 0; index < rows.size(); ++index) {
-      JsonDocument measurement;
-      const DeserializationError error = deserializeJson(measurement, rows[index]);
-      if (error) {
-        Serial.printf("[CareLink] Queue row %u invalid JSON: %s.\n", index + 1, error.c_str());
-        continue;
-      }
-      const JsonVariantConst capturedAt = measurement["measured_at"];
-      const char* timestamp = capturedAt.is<const char*>() ? capturedAt.as<const char*>() : "missing";
-      const char* reason = validateQueuedMeasurement(measurement.as<JsonObjectConst>());
-      Serial.printf("[CareLink] Queue row %u: measured_at=%s; %s.\n",
-                    index + 1, timestamp, reason ? reason : "schema valid");
-    }
-  }
 
-  void appendBounded(const String& row) {
+  void appendBounded(const String& row,uint32_t captureGeneration) {
     take();
+    if(!protocol_.capture() || protocol_.durable.generation!=captureGeneration) { give(); return; }
     std::vector<String> rows = readRowsUnlocked();
+    if(storageFailed_) { give(); return; }
     if (rows.size() >= MAX_QUEUE) {
       rows.erase(rows.begin());
       incrementDropsUnlocked();
       Serial.println("[CareLink] Queue full; oldest measurement dropped.");
     }
     rows.push_back(row);
-    writeRowsUnlocked(rows);
+    if(!writeRowsUnlocked(rows)) { fault(); give(); return; }
     Serial.printf("[CareLink] Measurement queued: %u/%u.\n", rows.size(), MAX_QUEUE);
     give();
   }
@@ -329,46 +457,57 @@ class CareLinkUploader {
     return rows;
   }
 
-  void dropFirst(size_t count) {
+  bool dropAcknowledged(const std::vector<String>& acknowledged) {
     take();
     std::vector<String> rows = readRowsUnlocked();
-    count = std::min(count, rows.size());
-    rows.erase(rows.begin(), rows.begin() + count);
-    writeRowsUnlocked(rows);
+    if(storageFailed_) { give(); return false; }
+    // Capture/overflow may run during HTTPS. Delete only the exact acknowledged rows,
+    // never an unrelated new prefix after an overflow shifted the queue.
+    rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const String& row) {
+      return std::find(acknowledged.begin(),acknowledged.end(),row)!=acknowledged.end();
+    }),rows.end());
+    bool success=writeRowsUnlocked(rows); if(!success) fault();
     give();
+    return success;
   }
 
-  void removeAt(size_t index) {
-    take();
-    std::vector<String> rows = readRowsUnlocked();
-    if (index < rows.size()) rows.erase(rows.begin() + index);
-    writeRowsUnlocked(rows);
-    give();
-  }
 
   std::vector<String> readRowsUnlocked() {
     std::vector<String> rows;
     File file = LittleFS.open(QUEUE_PATH, FILE_READ);
+    if(!file && LittleFS.exists(QUEUE_PATH)) { fault(); return rows; }
     while (file && file.available()) {
-      String row = file.readStringUntil('\n'); row.trim();
+      String row;
+      while(file.available()) {
+        char next=static_cast<char>(file.read()); if(next=='\n') break;
+        if(row.length()>=2048) { fault(); file.close(); return rows; }
+        row+=next;
+      }
+      row.trim();
       if (!row.isEmpty()) rows.push_back(row);
+      if(rows.size()>MAX_QUEUE) { fault(); file.close(); return rows; }
     }
     if (file) file.close();
     return rows;
   }
 
-  void writeRowsUnlocked(const std::vector<String>& rows) {
+  bool writeRowsUnlocked(const std::vector<String>& rows) {
+    if(storageFailed_) return false;
     constexpr const char* temporaryPath = "/carelink-queue.tmp";
     File file = LittleFS.open(temporaryPath, FILE_WRITE);
-    if (!file) { Serial.println("[CareLink] Queue write failed."); return; }
-    for (const String& row : rows) file.println(row);
+    if (!file) { Serial.println("[CareLink] Queue write failed."); return false; }
+    bool written=true;
+    for (const String& row : rows) if(file.println(row)!=row.length()+2) written=false;
     file.flush(); file.close();
-    LittleFS.remove(BACKUP_PATH);
-    if (LittleFS.exists(QUEUE_PATH)) LittleFS.rename(QUEUE_PATH, BACKUP_PATH);
+    if(!written) return false;
+    if(LittleFS.exists(BACKUP_PATH) && !LittleFS.remove(BACKUP_PATH)) return false;
+    if (LittleFS.exists(QUEUE_PATH) && !LittleFS.rename(QUEUE_PATH, BACKUP_PATH)) return false;
     if (!LittleFS.rename(temporaryPath, QUEUE_PATH)) {
       Serial.println("[CareLink] Queue commit failed.");
       if (LittleFS.exists(BACKUP_PATH)) LittleFS.rename(BACKUP_PATH, QUEUE_PATH);
+      return false;
     } else LittleFS.remove(BACKUP_PATH);
+    return true;
   }
 
   unsigned long overflowDrops() {
