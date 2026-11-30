@@ -32,7 +32,7 @@ export async function sendClaimedDelivery(
 ): Promise<DeliveryOutcome> {
   try {
     const request = await createWebPushRequest(delivery, vapid)
-    const response = await send(delivery.endpoint, { method: 'POST', headers: request.headers, body: request.body })
+    const response = await send(delivery.endpoint, { method: 'POST', headers: request.headers, body: request.body, signal: AbortSignal.timeout(15000) })
     return classifyPushResponse(response.status, delivery.attempt_number)
   } catch {
     if (delivery.attempt_number >= MAX_PUSH_ATTEMPTS) {

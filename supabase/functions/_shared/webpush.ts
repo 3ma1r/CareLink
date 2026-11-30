@@ -22,8 +22,8 @@ export function base64UrlEncode(value: Uint8Array) {
 }
 
 async function hmac(key: Uint8Array, data: Uint8Array) {
-  const cryptoKey = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-  return new Uint8Array(await crypto.subtle.sign('HMAC', cryptoKey, data))
+  const cryptoKey = await crypto.subtle.importKey('raw', new Uint8Array(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  return new Uint8Array(await crypto.subtle.sign('HMAC', cryptoKey, new Uint8Array(data)))
 }
 
 async function hkdf(salt: Uint8Array, input: Uint8Array, info: Uint8Array, length: number) {

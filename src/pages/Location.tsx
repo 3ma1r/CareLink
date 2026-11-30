@@ -3,10 +3,14 @@ import { useCare } from '../state'
 import { stamp, validCoordinates } from '../data/demo'
 import { Avatar, Badge, DeviceCard, PageHeading, SectionTitle } from '../components/UI'
 import { LocationMap } from '../components/LocationMap'
+import { useLocation } from '../location/useLocation'
+import { coordinateLabel } from '../location/source'
+import '../location/location.css'
 import { useDevice } from '../device/DeviceProvider'
 export default function Location() {
-  const { patient, location, scenario, sampleMode } = useCare()
+  const { patient, scenario, sampleMode } = useCare()
   const { connection, device } = useDevice()
+  const { location, loading, error, refresh } = useLocation()
   const valid = validCoordinates(location.coordinates)
   return (
     <>
@@ -16,20 +20,51 @@ export default function Location() {
         action={
           <Badge tone={!valid || location.stale ? 'amber' : 'teal'}>
             <MapPin size={14} />
-            {!valid ? device ? 'Waiting for GPS fix' : 'GPS unavailable' : location.stale ? 'Stale GPS fix' : sampleMode ? 'Sample GPS fix' : 'Current GPS fix'}
+            {!valid
+              ? loading
+                ? 'Loading location'
+                : error
+                  ? 'Location retrieval error'
+                  : device
+                    ? 'Waiting for GPS fix'
+                    : 'GPS unavailable'
+              : location.stale
+                ? 'Stale GPS fix'
+                : sampleMode
+                  ? 'Sample GPS fix'
+                  : 'Recent GPS fix'}
           </Badge>
         }
       />
+      <div className="location-refresh">
+        <button className="button secondary" onClick={refresh} disabled={loading}>
+          Refresh location
+        </button>
+        <span>Checks uploaded GPS records; does not request a new hardware fix.</span>
+      </div>
+      {loading && (
+        <p role="status">
+          Checking uploaded location?{valid ? ' Last recorded fix remains below.' : ''}
+        </p>
+      )}
+      {error && (
+        <p role="alert">
+          {error}
+          {valid ? ' Showing the last retrieved fix.' : ' No location can be confirmed.'}
+        </p>
+      )}
       <div className="location-layout">
         <section className="card map-card">
-          <LocationMap />
+          <LocationMap location={location} loading={loading} retrievalError={!!error} />
           <div className="location-patient">
             <Avatar />
             <div>
               <h2>{patient.name}’s location</h2>
               <p>
                 <MapPin size={15} />
-                {valid ? `${sampleMode ? 'Sample' : 'Last known'} location · ${patient.city}, Oman` : 'Waiting for a valid location'}
+                {valid
+                  ? `${sampleMode ? 'Sample' : 'Wearable-reported'} location`
+                  : 'Waiting for a valid location'}
               </p>
               <small>Last GPS fix · {stamp(location.time)}</small>
             </div>
@@ -56,12 +91,10 @@ export default function Location() {
               <MapPin size={19} />
               <div>
                 <span>Displayed coordinates</span>
-                <strong>
-                  {valid
-                    ? `${location.coordinates![0].toFixed(4)}° N, ${location.coordinates![1].toFixed(4)}° E`
-                    : 'Unavailable'}
-                </strong>
-                <small>{sampleMode ? 'Fictional sample location' : 'Reported by the paired wearable'}</small>
+                <strong>{valid ? coordinateLabel(location.coordinates!) : 'Unavailable'}</strong>
+                <small>
+                  {sampleMode ? 'Fictional sample location' : 'Reported by the paired wearable'}
+                </small>
               </div>
             </div>
             <div className="detail-item">
@@ -73,8 +106,12 @@ export default function Location() {
                   {!valid
                     ? 'No valid GPS coordinates'
                     : location.stale
-                      ? sampleMode ? '3 hours before the sample clock · Stale' : 'Older than 15 minutes · Stale'
-                      : sampleMode ? '2 minutes before the sample clock' : 'Recent wearable fix'}
+                      ? sampleMode
+                        ? '3 hours before the sample clock · Stale'
+                        : 'Older than 15 minutes · Stale'
+                      : sampleMode
+                        ? '2 minutes before the sample clock'
+                        : 'Recent wearable fix'}
                 </small>
               </div>
             </div>
@@ -82,7 +119,15 @@ export default function Location() {
               {scenario === 'offline' ? <WifiOff size={19} /> : <ShieldCheck size={19} />}
               <div>
                 <span>Wearable status</span>
-                <strong>{sampleMode ? `${scenario === 'offline' ? 'Offline' : 'Connected'} · Demo` : connection === 'online' ? 'Connected' : connection === 'offline' ? 'Offline' : 'Awaiting wearable'}</strong>
+                <strong>
+                  {sampleMode
+                    ? `${scenario === 'offline' ? 'Offline' : 'Connected'} · Demo`
+                    : connection === 'online'
+                      ? 'Connected'
+                      : connection === 'offline'
+                        ? 'Offline'
+                        : 'Awaiting wearable'}
+                </strong>
                 <small>Connection does not confirm GPS freshness</small>
               </div>
             </div>
@@ -93,10 +138,14 @@ export default function Location() {
             </span>
             <h3>A location is a moment in time</h3>
             <p>
-              {location.stale
-                ? 'This fix is stale. The patient may have moved since it was recorded.'
-                : !valid
-                  ? 'The wearable has no valid GPS fix. No position has been assumed.'
+              {!valid
+                ? error
+                  ? 'Location retrieval failed. No position has been assumed.'
+                  : loading
+                    ? 'Checking for an uploaded GPS fix. No position has been assumed.'
+                    : 'No valid GPS fix is available from the wearable. No position has been assumed.'
+                : location.stale
+                  ? 'This fix is stale. The patient may have moved since it was recorded.'
                   : sampleMode
                     ? 'This is a sample location from the displayed GPS-fix time. It does not track a real person.'
                     : 'This position was reported by the paired wearable at the displayed GPS-fix time.'}

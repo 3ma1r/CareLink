@@ -40,6 +40,7 @@ import {
 } from '../components/UI'
 import { HealthChart, MovementChart } from '../components/Charts'
 import { AIInsights } from '../components/AIInsights'
+import { CareLinkAIInsights } from '../components/ai/CareLinkAIInsights'
 import { useDevice } from '../device/DeviceProvider'
 const icons = { heartRate: Heart, spo2: Droplets, temperature: Thermometer }
 export default function Dashboard() {
@@ -244,6 +245,7 @@ export default function Dashboard() {
         </aside>
       </div>
       <AIInsights />
+      <CareLinkAIInsights />
       <div className="page-bottom-note">
         <Badge tone="muted">{sampleMode ? 'Demo — sample data' : 'Paired wearable data'}</Badge>
         <span>Thoughtfully connected. Always with care.</span>

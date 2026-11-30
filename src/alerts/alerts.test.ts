@@ -31,6 +31,13 @@ const stored: StoredAlert = {
 }
 
 describe('stored alert mapping', () => {
+  it('maps SOS without fabricated reading evidence and labels unknown capture time', () => {
+    const row: StoredAlert = { ...stored, alert_type: 'sos', metric: 'sos', rule_id: 'physical_sos', source_measurement_id: null,
+      observed_value: null, measurement_quality: 'not_applicable', threshold_metadata: { captured_at: null, time_source: 'server_received' } }
+    expect(mapStoredAlert(row)).toMatchObject({ type: 'sos', title: 'SOS request', readingId: '', observedValue: null,
+      timeSource: 'server_received', coordinates: null, thresholdText: undefined, severity: 'Critical' })
+    expect(mapStoredAlert({ ...row, threshold_metadata: { time_source: 'device_capture' } }).timeSource).toBe('device_capture')
+  })
   it.each([
     ['temperature_low', 'lt', 22.69, 35, 'Low temperature', '22.7 °C', 'Below 35.0 °C'],
     ['temperature_high', 'gt', 41.97, 38, 'High temperature', '42.0 °C', 'Above 38.0 °C'],

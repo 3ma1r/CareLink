@@ -1,7 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { clients, json } from '../_shared/server.ts'
-import { sendClaimedDelivery } from './worker.ts'
-import type { ClaimedDelivery } from './worker.ts'
+import { dispatchPushDeliveries } from './dispatch.ts'
 
 function bearer(req: Request) {
   const value = req.headers.get('authorization') ?? ''
@@ -30,21 +29,6 @@ Deno.serve(async (req: Request) => {
   if (!vapid.publicKey || !vapid.privateKey || !vapid.subject) return json({ error: 'Push delivery is not configured' }, 503)
 
   const { admin } = clients()
-  const workerToken = crypto.randomUUID()
-  const claimed = await admin.rpc('claim_carelink_push_deliveries', { p_worker_token: workerToken, p_limit: 20 })
-  if (claimed.error) return json({ error: 'Unable to claim deliveries' }, 500)
-
-  const summary = { claimed: claimed.data?.length ?? 0, delivered: 0, retryable: 0, permanent_failure: 0 }
-  for (const delivery of (claimed.data ?? []) as ClaimedDelivery[]) {
-    const outcome = await sendClaimedDelivery(delivery, vapid)
-    const completed = await admin.rpc('complete_carelink_push_delivery', {
-      p_delivery_id: delivery.delivery_id,
-      p_worker_token: workerToken,
-      p_outcome: outcome.outcome,
-      p_http_status: outcome.httpStatus,
-      p_error_category: outcome.errorCategory,
-    })
-    if (!completed.error && completed.data) summary[outcome.outcome] += 1
-  }
-  return json(summary)
+  try { return json(await dispatchPushDeliveries(admin, vapid)) }
+  catch { return json({ error: 'Unable to dispatch deliveries' }, 500) }
 })

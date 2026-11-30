@@ -95,9 +95,11 @@ export function reportSections(input: ReportInput) {
     title: 'Health alerts',
     lines: alerts.length
       ? alerts.flatMap((row) => [
-          `${row.title} - ${row.status}. ${stamp(row.time)}`,
+          `${row.title} - ${row.status}. ${row.type === 'sos' ? row.timeSource === 'server_received' ? 'Received ' : 'Pressed ' : ''}${stamp(row.time)}`,
           row.description,
-          `Recorded value: ${alertValue(row)}${row.thresholdText ? `. Alert threshold: ${row.thresholdText}` : ''}`,
+          row.type === 'sos'
+            ? `Button event; no vital measurements.${row.timeSource === 'server_received' ? ' Capture time unavailable; server receipt time shown.' : ''}`
+            : `Recorded value: ${alertValue(row)}${row.thresholdText ? `. Alert threshold: ${row.thresholdText}` : ''}`,
         ])
       : ['No health alerts in this period or currently open.'],
   })

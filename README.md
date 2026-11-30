@@ -1,5 +1,9 @@
 # CareLink · Personalized Insights
 
+## Physical SOS - backend deployed, 9 November 2026
+
+User-approved production backend deployment completed: SOS migration, device-sos v1 and push-worker v3 only. Post-deployment security and synthetic rollback checks passed; no real SOS or test notification was sent. Frontend deployment and firmware flashing have not occurred. See [CARELINK_SOS_IMPLEMENTATION.md](CARELINK_SOS_IMPLEMENTATION.md) for exact scope, hashes, checks, limitations and the remaining user-only flash steps.
+
 ## Approved ingestion/contact deployment — 12 October 2026
 
 The user explicitly approved exactly migration `20261012154632_ingest_atomic_diagnostics_authenticated_contact` and device-ingest deployment to `tztulntdpuhtnhwuzzvb`. Both are now deployed. The CLI dry run listed that migration alone; push used the explicit project ref and `--skip-vault`, with no seeds/roles. The ledger contains the exact approved version/name, and a subsequent dry run reports up to date/no pending migrations. No migration was renamed or repaired. The historical predeployment notes below record the earlier approval gate, not current deployment state.

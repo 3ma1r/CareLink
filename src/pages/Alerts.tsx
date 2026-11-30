@@ -137,7 +137,7 @@ export default function Alerts() {
                   <div className="alert-meta">
                     <span>
                       <Clock3 size={13} />
-                      Measured {stamp(alert.time)}
+                      {alert.type === 'sos' ? alert.timeSource === 'server_received' ? 'Received' : 'Pressed' : 'Measured'} {stamp(alert.time)}
                     </span>
                     <span className={`alert-status ${alert.status.toLowerCase()}`}>
                       {alert.status === 'Resolved' ? (
@@ -184,7 +184,7 @@ export default function Alerts() {
             {selected.thresholdText && <p>Alert threshold: {selected.thresholdText}</p>}
             <div className="detail-time">
               <Clock3 size={17} />
-              Measurement time · {stamp(selected.time)}
+              {selected.type === 'sos' ? selected.timeSource === 'server_received' ? 'Server received' : 'Button pressed' : 'Measurement time'} · {stamp(selected.time)}
             </div>
             {selected.alertTime && (
               <div className="detail-time">
@@ -208,8 +208,16 @@ export default function Alerts() {
                   : 'Confirmed fall signal · Requires deliberate caregiver acknowledgement or resolution'}
               </div>
             )}
-            <h4>Related measurements</h4>
-            {reading ? (
+            {selected.type === 'sos' && (
+              <p className="inline-notice">
+                {selected.timeSource === 'server_received' ? 'The wearable clock was unavailable at capture. The time shown is server receipt time. ' : ''}
+                An SOS is a request for help. Server acceptance does not confirm phone receipt or caregiver response.
+              </p>
+            )}
+            <h4>{selected.type === 'sos' ? 'Event evidence' : 'Related measurements'}</h4>
+            {selected.type === 'sos' ? (
+              <p className="inline-notice">This button event contains no vital measurements.</p>
+            ) : reading ? (
               <>
                 <div className="related-readings">
                   {(Object.keys(metrics) as Metric[]).map((metric) => (

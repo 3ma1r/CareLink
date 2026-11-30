@@ -1,0 +1,15 @@
+--- a/personal_dashboard_adapter.py
++++ b/personal_dashboard_adapter.py
+@@ -79,6 +79,12 @@
+                 "context": "activity_context_unavailable",
+                 "bins": episode.get("qualifyingBins", len(values)),
+                 "baselineId": baseline_ids.get(metric),
++                # CareLink patch 0001: carry the detector's episode lifecycle into the finding.
++                "state": episode.get("state"),
++                "startTime": episode.get("startTime"),
++                "openedAt": episode.get("openedAt"),
++                "lastObservedAt": episode.get("lastObservedTime"),
++                "resolvedAt": episode.get("resolvedAt"),
+             })
+     return findings
+ 

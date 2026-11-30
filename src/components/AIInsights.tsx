@@ -4,6 +4,7 @@ import { useCare } from '../state'
 import { stamp } from '../data/demo'
 import { Badge } from './UI'
 import { PersonalizedHealthSummary } from './PersonalizedHealthSummary'
+import { personalAnalysisEnabled } from './ai/personalAnalysis'
 import {
   evaluationStateLabel,
   formatPersonalizedValue,
@@ -34,6 +35,12 @@ export function AIInsights() {
             Personalized Insights
           </h2>
           <p>A clearer view of changes from your patient's usual pattern.</p>
+          {personalAnalysisEnabled && (
+            <p className="personalized-source-label">
+              <Badge tone="muted">Existing CareLink rules · updated every minute</Badge> Separate
+              from the V2 personal baseline pilot in AI Insights below; each uses its own rules.
+            </p>
+          )}
         </div>
       </div>
       {care.insightsLoading && !care.sampleMode && <p role="status">Checking recent readings…</p>}

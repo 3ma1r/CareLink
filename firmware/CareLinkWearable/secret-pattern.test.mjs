@@ -22,7 +22,13 @@ test('firmware source and sanitized build output contain no real private values 
     }
   }
   walk('firmware/CareLinkWearable'); walk('qa/firmware-build/output'); walk('qa/firmware-build/elf-check')
+  walk('qa/firmware-build/sos-output')
+  walk('qa/firmware-build/sos-diagnostic-output')
+  walk('qa/firmware-build/sos-diagnostic-off-output')
+  walk('qa/firmware-build/gpio4-diagnostic')
+  walk('qa/firmware-build/gpio4-diagnostic-output')
   if(existsSync('qa/host-cpp/response-parsing.exe')) files.push('qa/host-cpp/response-parsing.exe')
+  if(existsSync('qa/host-cpp/sos-policy.exe')) files.push('qa/host-cpp/sos-policy.exe')
   const findings=[]
   for(const file of files) {
     const content=readFileSync(file)

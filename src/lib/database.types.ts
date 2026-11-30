@@ -58,9 +58,10 @@ export type Database = {
       }
       care_alerts: {
         Row: {
-          id:string; patient_id:string; device_id:string; source_measurement_id:number
-          rule_id:string; rule_version:number; alert_type:'vital'|'fall'
-          metric:'heart_rate'|'spo2'|'temperature'|'fall'
+          id:string; patient_id:string; device_id:string; source_measurement_id:number|null
+          source_sos_event_id?:string|null
+          rule_id:string; rule_version:number; alert_type:'vital'|'fall'|'sos'
+          metric:'heart_rate'|'spo2'|'temperature'|'fall'|'sos'
           severity:'moderate'|'high'|'critical'; title:string; message:string
           observed_value:number|null; unit:string|null; measurement_quality:'good'|'not_applicable'
           threshold_metadata:Record<string,unknown>; measurement_at:string

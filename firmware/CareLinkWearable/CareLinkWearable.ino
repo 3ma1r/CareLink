@@ -113,6 +113,7 @@
 #include <math.h>
 
 #include "CareLinkUploader.h"
+#include "CareLinkSos.h"
 
 
 
@@ -127,6 +128,8 @@
 
 
 CareLinkUploader careLinkUploader;
+CareLinkSosService careLinkSos;
+uint32_t sosGenerationSnapshot() { return careLinkUploader.sosCaptureGeneration(); }
 
 
 
@@ -305,13 +308,12 @@ U8G2_SH1106_128X64_NONAME_F_HW_I2C u8g2(
 
 
 
-#define SOS_BUTTON_PIN 0
+#define SOS_BUTTON_PIN 2
 
 
 
-volatile bool sosRequested =
-
-  false;
+// Button sampling/debounce/persistence runs on the dedicated SOS input task.
+bool blynkSosRequested=false;
 
 
 
@@ -485,7 +487,11 @@ String vitalsStatus =
 
 String gpsStatus =
 
+#if CARELINK_GPIO4_DIAGNOSTIC
+  "GPS TEMP DISABLED";
+#else
   "SEARCHING";
+#endif
 
 
 
@@ -875,25 +881,11 @@ void onBeatDetected() {
 
 // ============================================================
 
-// SOS INTERRUPT
+// SOS INPUT: sampled by CareLinkSosService; no ISR work is needed.
 
 // ============================================================
 
 
-
-void IRAM_ATTR sosInterrupt() {
-
-
-
-  sosRequested = true;
-
-}
-
-
-
-
-
-// ============================================================
 
 // BLYNK SOS
 
@@ -902,6 +894,11 @@ void IRAM_ATTR sosInterrupt() {
 
 
 BLYNK_WRITE(VPIN_SOS) {
+#if CARELINK_GPIO4_DIAGNOSTIC
+  // No emergency request of any kind is emitted during the GPIO4 observation.
+  (void)param;
+  blynkSosRequested=false;
+#else
 
 
 
@@ -913,9 +910,10 @@ BLYNK_WRITE(VPIN_SOS) {
 
 
 
-    sosRequested = true;
+    blynkSosRequested=true;
 
   }
+#endif
 
 }
 
@@ -1040,6 +1038,10 @@ void updateAlertState() {
 
 
 void serviceGPS() {
+#if CARELINK_GPIO4_DIAGNOSTIC
+  // Serial1 is never started in this mode. Do not parse or publish a fix.
+  gpsHasFix=false; latitude=0.0; longitude=0.0; gpsStatus="GPS TEMP DISABLED";
+#else
 
 
 
@@ -1389,6 +1391,7 @@ void serviceGPS() {
 
   }
 
+#endif
 }
 
 
@@ -1404,11 +1407,13 @@ void serviceGPS() {
 
 
 void serviceNetworkLight() {
+#if !CARELINK_GPIO4_DIAGNOSTIC
   // Consume GPS UART without the verbose diagnostic path during pulse acquisition.
   while (GPSSerial.available() > 0) gps.encode(GPSSerial.read());
   if (gps.location.isValid() && gps.location.age() < 10000) {
     latitude=gps.location.lat(); longitude=gps.location.lng(); gpsHasFix=true;
   }
+#endif
 
 
 
@@ -1539,6 +1544,13 @@ void serviceNetwork() {
         250
 
       );
+#if CARELINK_GPIO4_DIAGNOSTIC
+      if(Blynk.connected()) {
+        Blynk.virtualWrite(VPIN_LATITUDE,"GPS TEMP DISABLED");
+        Blynk.virtualWrite(VPIN_LONGITUDE,"GPS TEMP DISABLED");
+        Blynk.virtualWrite(VPIN_GPS_STATUS,"GPS TEMP DISABLED");
+      }
+#endif
 
     }
 
@@ -2729,6 +2741,9 @@ void showHomeScreen() {
 
 
 
+#if CARELINK_GPIO4_DIAGNOSTIC
+  connectionLine += "   GPS OFF";
+#else
   if (
 
     gpsHasFix
@@ -2764,6 +2779,7 @@ void showHomeScreen() {
       "   GPS ...";
 
   }
+#endif
 
 
 
@@ -4491,63 +4507,7 @@ void runVitalsStage() {
 
 
 
-    if (
-
-      sosRequested
-
-    ) {
-
-
-
-      Serial.println(
-
-        "[VITALS] SOS INTERRUPT"
-
-      );
-
-
-
-
-
-      if (
-
-        poxReady
-
-      ) {
-
-
-
-        pox.shutdown();
-
-      }
-
-
-
-
-
-      Wire.setClock(
-
-        SLOW_I2C_CLOCK
-
-      );
-
-
-
-
-
-      handleSOS();
-
-
-
-
-
-      return;
-
-    }
-
-
-
-
+    handleSOS();
 
     if (
 
@@ -5629,7 +5589,11 @@ void runVitalsStage() {
 
     mpuReady,
 
+#if CARELINK_GPIO4_DIAGNOSTIC
+    false, // Explicitly omit GPS fields from diagnostic measurements.
+#else
     gps.location.isValid() && gps.location.age() < 10000,
+#endif
 
     latitude,
 
@@ -6651,6 +6615,7 @@ void triggerFallAlert() {
 
 
 
+#if !CARELINK_GPIO4_DIAGNOSTIC
   if (
 
     gpsHasFix
@@ -6710,6 +6675,7 @@ void triggerFallAlert() {
       );
 
   }
+#endif
 
 
 
@@ -7005,185 +6971,76 @@ void checkHealthAlerts() {
 
 
 
-void handleSOS() {
-
-
-
-  if (
-
-    !sosRequested
-
-  ) {
-
-
-
-    return;
-
+// One nonblocking GSM command queue avoids interleaving SOS/fall/health SMS.
+String smsMessages[8];
+unsigned smsHead=0,smsCount=0,smsPhase=0;
+uint32_t smsDue=0;
+void serviceSosSms(unsigned requests) {
+  while(requests--) {
+    String message="SOS emergency button activated.";
+#if !CARELINK_GPIO4_DIAGNOSTIC
+    if(gpsHasFix && gps.location.age()<60000)
+      message+=" Lat: "+String(latitude,6)+" Lon: "+String(longitude,6);
+#endif
+    sendSMS(message);
   }
-
-
-
-
-
-  sosRequested =
-
-    false;
-
-
-
-
-
-  Serial.println();
-
-
-
-  Serial.println(
-
-    "********************************"
-
-  );
-
-
-
-  Serial.println(
-
-    "SOS ACTIVATED"
-
-  );
-
-
-
-  Serial.println(
-
-    "********************************"
-
-  );
-
-
-
-
-
-  triggerWatchAlert(
-
-    "SOS ALERT",
-
-    "Emergency sent",
-
-    "Contacting caregiver",
-
-    6000
-
-  );
-
-
-
-
-
-  if (
-
-    Blynk.connected()
-
-  ) {
-
-
-
-    Blynk.logEvent(
-
-      "sos_alert",
-
-      "SOS emergency button activated."
-
-    );
-
+  if(!smsCount || (smsDue && int32_t(millis()-smsDue)<0)) return;
+  switch(smsPhase) {
+    case 0: GSMSerial.println("AT+CMGF=1"); smsDue=millis()+400; break;
+    case 1: GSMSerial.print("AT+CMGS=\""); GSMSerial.print(CAREGIVER_PHONE); GSMSerial.println("\""); smsDue=millis()+400; break;
+    case 2: GSMSerial.print(smsMessages[smsHead]); smsDue=millis()+250; break;
+    case 3: GSMSerial.write(26); smsDue=millis()+800; break;
+    default: smsMessages[smsHead]=""; smsHead=(smsHead+1)%8; --smsCount; smsPhase=0; smsDue=0;
+      Serial.println("[GSM] SMS command completed; delivery unconfirmed."); return;
   }
-
-
-
-
-
-  String message =
-
-    "SOS emergency button activated.";
-
-
-
-
-
-  if (
-
-    gpsHasFix
-
-
-
-    &&
-
-
-
-    gps.location.age() <
-
-    60000
-
-  ) {
-
-
-
-    message +=
-
-      " Lat: ";
-
-
-
-
-
-    message +=
-
-      String(
-
-        latitude,
-
-        6
-
-      );
-
-
-
-
-
-    message +=
-
-      " Lon: ";
-
-
-
-
-
-    message +=
-
-      String(
-
-        longitude,
-
-        6
-
-      );
-
-  }
-
-
-
-
-
-  sendSMS(
-
-    message
-
-  );
-
+  ++smsPhase;
 }
 
-
-
-
+void handleSOS() {
+#if CARELINK_GPIO4_DIAGNOSTIC
+  const bool remote=false;
+  blynkSosRequested=false;
+#else
+  const bool remote=blynkSosRequested;
+  blynkSosRequested=false;
+#endif
+  const unsigned physical=careLinkSos.auxiliaryRequests();
+  const unsigned requests=physical+(remote ? 1U : 0U);
+  for(unsigned i=0;i<requests;++i) if(Blynk.connected())
+    Blynk.logEvent("sos_alert","SOS emergency button activated.");
+  serviceSosSms(requests);
+  using State=CareLinkSos::State;
+  static State previous=State::Idle;
+  static uint32_t previousRevision=0;
+  const State state=careLinkSos.state();
+  if(remote && !physical && state==previous) {
+    const uint32_t clock=Wire.getClock();
+    triggerWatchAlert("SOS REQUEST","Blynk SOS request","Delivery unconfirmed",6000);
+    Wire.setClock(clock);
+  }
+  const uint32_t revision=careLinkSos.revision();
+  if(state==previous && revision==previousRevision) return;
+  previousRevision=revision;
+  previous=state;
+  if(state==State::Idle) return;
+  const char* line1="Delivery failed"; const char* line2="Request retained";
+  switch(state) {
+    case State::Recording: line1="Recording request"; line2="Please wait"; break;
+    case State::Queued: line1="SOS queued"; line2="Waiting for network"; break;
+    case State::Sending: line1="Sending SOS"; line2="Awaiting server"; break;
+    case State::Acknowledged: line1="Server acknowledged"; line2="Phone receipt unknown"; break;
+    case State::Retry: line1="Send failed; queued"; line2="Retrying safely"; break;
+    case State::Blocked: line1="Delivery blocked"; line2="Check pairing/setup"; break;
+    case State::StorageError: line1="Storage failure"; line2="Check SOS; call help"; break;
+    case State::Full: line1="SOS storage full"; line2="New SOS not saved"; break;
+    case State::NoPairing: line1="No capture pairing"; line2="SOS kept; cannot send"; break;
+    case State::WaitingClock: line1="SOS queued"; line2="Waiting for clock"; break;
+    default: break;
+  }
+  const uint32_t clock=Wire.getClock();
+  triggerWatchAlert("SOS REQUEST",line1,line2,6000);
+  Wire.setClock(clock); // Preserve 400 kHz pulse acquisition after OLED feedback.
+}
 
 // ============================================================
 
@@ -7193,119 +7050,12 @@ void handleSOS() {
 
 
 
-void sendSMS(
-
-  String message
-
-) {
-
-
-
-  Serial.println(
-
-    "[GSM] Sending SMS..."
-
-  );
-
-
-
-
-
-  GSMSerial.println(
-
-    "AT+CMGF=1"
-
-  );
-
-
-
-
-
-  delay(400);
-
-
-
-
-
-  GSMSerial.print(
-
-    "AT+CMGS=\""
-
-  );
-
-
-
-
-
-  GSMSerial.print(
-
-    CAREGIVER_PHONE
-
-  );
-
-
-
-
-
-  GSMSerial.println(
-
-    "\""
-
-  );
-
-
-
-
-
-  delay(400);
-
-
-
-
-
-  GSMSerial.print(
-
-    message
-
-  );
-
-
-
-
-
-  delay(250);
-
-
-
-
-
-  GSMSerial.write(
-
-    26
-
-  );
-
-
-
-
-
-  delay(800);
-
-
-
-
-
-  Serial.println(
-
-    "[GSM] SMS command completed."
-
-  );
-
+void sendSMS(String message) {
+  if(smsCount==8) {
+    Serial.println("[GSM] SMS queue full; CareLink SOS remains independent."); return;
+  }
+  smsMessages[(smsHead+smsCount)%8]=message; ++smsCount;
 }
-
-
-
-
 
 // ============================================================
 
@@ -7395,6 +7145,11 @@ void sendDataToBlynk() {
 
 
 
+#if CARELINK_GPIO4_DIAGNOSTIC
+  // Replace any previously displayed Blynk coordinates with an honest state.
+  Blynk.virtualWrite(VPIN_LATITUDE,"GPS TEMP DISABLED");
+  Blynk.virtualWrite(VPIN_LONGITUDE,"GPS TEMP DISABLED");
+#else
   if (
 
     gpsHasFix
@@ -7424,6 +7179,7 @@ void sendDataToBlynk() {
     );
 
   }
+#endif
 
 
 
@@ -8011,6 +7767,7 @@ void setup() {
 
 
 
+#if !CARELINK_GPIO4_DIAGNOSTIC
   GPSSerial.begin(
 
     GPS_BAUD,
@@ -8032,6 +7789,10 @@ void setup() {
     "GPS serial started."
 
   );
+#else
+  gpsHasFix=false; latitude=0.0; longitude=0.0; gpsStatus="GPS TEMP DISABLED";
+  Serial.println("[GPIO4 DIAG] GPS UART and parsing temporarily disabled.");
+#endif
 
 
 
@@ -8068,24 +7829,6 @@ void setup() {
     SOS_BUTTON_PIN,
 
     INPUT_PULLUP
-
-  );
-
-
-
-
-
-  attachInterrupt(
-
-    digitalPinToInterrupt(
-
-      SOS_BUTTON_PIN
-
-    ),
-
-    sosInterrupt,
-
-    FALLING
 
   );
 
@@ -8162,6 +7905,7 @@ void setup() {
 
 
   careLinkUploader.begin();
+  careLinkSos.begin(SOS_BUTTON_PIN,sosGenerationSnapshot);
 
 
 

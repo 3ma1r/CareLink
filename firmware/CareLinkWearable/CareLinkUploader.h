@@ -20,12 +20,13 @@
 
 class CareLinkUploader {
  public:
-  static constexpr const char* FIRMWARE_VERSION = "carelink-pairing-1.0.0";
+  static constexpr const char* FIRMWARE_VERSION = "carelink-sos-1.0.0";
   struct Display { CareLinkPairing::Phase phase; uint32_t generation; char code[7]; uint32_t remaining; bool complete; };
   bool canCapture() {
     return captureAllowed_.load();
   }
   uint32_t captureGeneration() const { return captureGeneration_.load(); }
+  uint32_t sosCaptureGeneration() const { return sosGeneration_.load(); }
   Display display() {
     Display view = {CareLinkPairing::Phase::Connecting,0,{},0,false};
     if (!ready_) { view.phase=CareLinkPairing::Phase::StorageError; return view; }
@@ -44,6 +45,15 @@ class CareLinkUploader {
   }
 
   void begin() {
+    // SOS may use the last proven association even if the vitals filesystem fails.
+    if (!preferences_.begin("carelink-pair",false)) { fault(); return; }
+    if (preferences_.isKey("protocol")) {
+      CareLinkPairing::Durable saved;
+      if (preferences_.getBytesLength("protocol")!=sizeof(saved) ||
+          preferences_.getBytes("protocol",&saved,sizeof(saved))!=sizeof(saved) || !saved.valid()) { fault(); return; }
+      protocol_.durable=saved;
+      sosGeneration_=(saved.flags & 1) ? saved.generation : 0;
+    }
     if (!LittleFS.begin(false)) {
       Serial.println("[CareLink] LittleFS unavailable; uploads disabled.");
       return;
@@ -58,13 +68,6 @@ class CareLinkUploader {
     }
     Serial.printf("[CareLink] Durable queue ready: %u pending, %lu overflow drops.\n",
                   queueSize(), overflowDrops());
-    if (!preferences_.begin("carelink-pair",false)) { fault(); return; }
-    if (preferences_.isKey("protocol")) {
-      CareLinkPairing::Durable saved;
-      if (preferences_.getBytesLength("protocol")!=sizeof(saved) ||
-          preferences_.getBytes("protocol",&saved,sizeof(saved))!=sizeof(saved) || !saved.valid()) { fault(); return; }
-      protocol_.durable=saved;
-    }
     if (xTaskCreatePinnedToCore(taskEntry, "carelink-upload", 16384, this, 1, nullptr, 0)!=pdPASS) fault();
   }
 
@@ -147,6 +150,9 @@ class CareLinkUploader {
   std::atomic<bool> storageFailed_{false};
   std::atomic<bool> captureAllowed_{false};
   std::atomic<uint32_t> captureGeneration_{0};
+  // Last durably confirmed association, available to SOS even offline after restart.
+  // A remotely changed association is rejected server-side; records are never retagged.
+  std::atomic<uint32_t> sosGeneration_{0};
   static constexpr uint32_t POLL_MS=20000;
 
   void clearCode() { memset(code_,0,sizeof(code_)); codeLife_=0; codeExpires_=0; }
@@ -248,6 +254,7 @@ class CareLinkUploader {
     if(!(canCapture() && state.paired && state.required && state.generation==protocol_.durable.generation))
       captureAllowed_=false;
     if(!protocol_.accept(state) || !persist()) { fault(); give(); return -1; }
+    sosGeneration_=state.paired ? state.generation : 0;
     clearCode();
     // Storage and queue reconciliation precede enabling capture. Mutex prevents partial transitions.
     reconcileUnlocked(state);

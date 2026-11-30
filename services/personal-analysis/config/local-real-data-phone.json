@@ -1,0 +1,22 @@
+{
+  "configVersion": "local-real-data-m3-phone-1",
+  "mode": "real-data",
+  "host": "127.0.0.1",
+  "port": 8787,
+  "allowedOrigins": ["http://localhost:4300", "http://127.0.0.1:4300"],
+  "analysis": {
+    "analysisWindowDays": 7,
+    "displayRangeDays": 7,
+    "freshnessHours": { "heart_rate": 1, "spo2": 1, "temperature": 1 },
+    "notes": "Same policy as Milestone 1: V2 defaults (28-day baseline lookback, 24-hour holdout, 100 eligible five-minute bins on 7 UTC dates, 7-day analysis window) plus the 1-hour pilot freshness limit."
+  },
+  "realData": {
+    "supabaseEnvFile": "../../../.env",
+    "pageSize": 1000,
+    "maxRows": 80000,
+    "timeoutSeconds": 15,
+    "repeatCheck": true,
+    "label": "Recorded wearable readings analysed locally",
+    "notes": "Reads VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY from the app's .env. Every database request carries the signed-in caregiver's own session token, so Supabase row-level security decides what is visible. GET requests only. Secret/service-role keys are refused."
+  }
+}

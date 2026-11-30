@@ -1,0 +1,79 @@
+{
+  "pinId": "v2-src-6f3dc3a70bcd",
+  "pinSha256": "6f3dc3a70bcddb3f38f40446eaa8a534e91ea1cb1571a4e81617c5e53a760746",
+  "pinMethod": "sha256 of the lines '<originalSha256>  <path>\\n' (sha256sum format) for the seven original files below, ordered by path.",
+  "source": {
+    "name": "CareLink-ML-V2 (teammate package)",
+    "localPath": "C:/Users/3mair/Downloads/CareLink-ML-V2/CareLink-ML-V2",
+    "versionControl": "none - the folder is not a Git repository, so files are pinned by content hash",
+    "capturedAt": "2026-11-22",
+    "sourceFileTimestamp": "2026-11-22T14:24:22 local (personal_dashboard_adapter.py mtime)",
+    "treatedAs": "read-only reference; never modified by this integration",
+    "referenceTestRun": "36 passed (tests/test_personal_insights.py, tests/test_production_defaults_demo.py, tests/test_synthetic_dataset.py) with Python 3.13.7, pytest 9.0.1, tzdata 2025.2"
+  },
+  "files": [
+    {
+      "path": "personal_quality.py",
+      "originalSha256": "501724b1ef355596849bf7737a882ce2d4d187b93d74b8507f8f6c03f9762950",
+      "vendoredSha256": "501724b1ef355596849bf7737a882ce2d4d187b93d74b8507f8f6c03f9762950",
+      "vendoredAs": "vendor/carelink_ml_v2/personal_quality.py",
+      "modified": false
+    },
+    {
+      "path": "personal_baseline.py",
+      "originalSha256": "bb3303b75b6c73095b2f9506f211441e99b448071a600fb4c2d60bcffcad9219",
+      "vendoredSha256": "bb3303b75b6c73095b2f9506f211441e99b448071a600fb4c2d60bcffcad9219",
+      "vendoredAs": "vendor/carelink_ml_v2/personal_baseline.py",
+      "modified": false
+    },
+    {
+      "path": "personal_anomalies.py",
+      "originalSha256": "a268957c23ffe2a9e9b3c13c1e8e0762af795cce94ce2847c10a84448ace23bf",
+      "vendoredSha256": "a268957c23ffe2a9e9b3c13c1e8e0762af795cce94ce2847c10a84448ace23bf",
+      "vendoredAs": "vendor/carelink_ml_v2/personal_anomalies.py",
+      "modified": false
+    },
+    {
+      "path": "personal_trends.py",
+      "originalSha256": "acc9d37363b480b9ba37f92133b0f3419816b836224eb48c614264b703b873ed",
+      "vendoredSha256": "acc9d37363b480b9ba37f92133b0f3419816b836224eb48c614264b703b873ed",
+      "vendoredAs": "vendor/carelink_ml_v2/personal_trends.py",
+      "modified": false
+    },
+    {
+      "path": "personal_insights.py",
+      "originalSha256": "2e1b16aee78ba12b9003bbc337dad7d1945950842a28763c746d5fa2bcca9a37",
+      "vendoredSha256": "2e1b16aee78ba12b9003bbc337dad7d1945950842a28763c746d5fa2bcca9a37",
+      "vendoredAs": "vendor/carelink_ml_v2/personal_insights.py",
+      "modified": false
+    },
+    {
+      "path": "personal_dashboard_adapter.py",
+      "originalSha256": "ed047ef47668579da2ea640c07a692e05fafa9487a5841a16ee798b9b9efd037",
+      "vendoredSha256": "3a72cb0847bfb356729b30af9b07fd702a39141c261af8888396c562566a8bb2",
+      "vendoredAs": "vendor/carelink_ml_v2/personal_dashboard_adapter.py",
+      "modified": true,
+      "patches": ["patches/0001-dashboard-finding-lifecycle.patch"]
+    },
+    {
+      "path": "synthetic_validation/production_defaults_demo/experiment.py",
+      "originalSha256": "7f4735523f1496f8a1b691caaf18f688f3266f2795679cc5d526da99008d209f",
+      "vendoredSha256": "7f4735523f1496f8a1b691caaf18f688f3266f2795679cc5d526da99008d209f",
+      "vendoredAs": "tests/fixtures/production_defaults_demo/experiment.py",
+      "modified": false,
+      "note": "Synthetic eight-day fixture. Kept in the test path only."
+    }
+  ],
+  "patches": [
+    {
+      "id": "0001",
+      "file": "patches/0001-dashboard-finding-lifecycle.patch",
+      "sha256": "f2133d4fae87f8202e9b8f630df5200972199135a5caf78a9aec2ffe6be7296e",
+      "summary": "Adds state, startTime, openedAt, lastObservedAt and resolvedAt to each dashboard finding. Additive only; no scoring, baseline or recovery logic changed."
+    }
+  ],
+  "notIncluded": [
+    "Isolation Forest pipeline (preprocess.py, train.py, predict.py, evaluate.py, integration.py, dashboard_adapter.py, models/isolation_forest.joblib)",
+    "20,000-row synthetic CSV and its generator (not needed for Milestone 1)"
+  ]
+}

@@ -2,10 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import { LocateFixed, MapPin, WifiOff } from 'lucide-react'
 import { useCare } from '../state'
+import type { LocationFix } from '../data/demo'
 import { validCoordinates } from '../data/demo'
 
-export function LocationMap() {
-  const { location, online, patient, sampleMode } = useCare()
+export function LocationMap({
+  location,
+  loading = false,
+  retrievalError = false,
+}: {
+  location: LocationFix
+  loading?: boolean
+  retrievalError?: boolean
+}) {
+  const { online, patient, sampleMode } = useCare()
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -24,10 +33,16 @@ export function LocationMap() {
       !online
     )
       return
-    const map = L.map(container.current, { zoomControl: false, scrollWheelZoom: false }).setView(
-      [lat, lng],
-      14,
-    )
+    let map: L.Map
+    try {
+      map = L.map(container.current, { zoomControl: false, scrollWheelZoom: false }).setView(
+        [lat, lng],
+        14,
+      )
+    } catch {
+      setFailed(true)
+      return
+    }
     mapRef.current = map
     L.control.zoom({ position: 'topright' }).addTo(map)
     const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -36,26 +51,21 @@ export function LocationMap() {
         '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     })
     let gotTile = false
+    let tileFailed = false
     const timeout = window.setTimeout(() => {
       if (!gotTile) setFailed(true)
     }, 8000)
     tiles.on('tileload', () => {
       gotTile = true
       setLoaded(true)
-      setFailed(false)
+      setFailed(tileFailed)
       window.clearTimeout(timeout)
     })
     tiles.on('tileerror', () => {
-      if (!gotTile) setFailed(true)
+      tileFailed = true
+      setFailed(true)
     })
     tiles.addTo(map)
-    L.circle([lat, lng], {
-      radius: 160,
-      color: '#00867e',
-      weight: 1,
-      fillColor: '#36bca2',
-      fillOpacity: 0.13,
-    }).addTo(map)
     const markerContent = document.createElement('div')
     if (patient.avatar) {
       const portrait = document.createElement('img')
@@ -76,8 +86,15 @@ export function LocationMap() {
     })
     L.marker([lat, lng], { icon, alt: sampleMode ? 'Sample patient location' : 'Patient location' })
       .addTo(map)
-      .bindPopup(sampleMode ? 'Fictional sample location. See the GPS-fix time below.' : 'Wearable-reported location. See the GPS-fix time below.')
+      .bindPopup(
+        sampleMode
+          ? 'Fictional sample location. See the GPS-fix time below.'
+          : 'Wearable-reported location. See the GPS-fix time below.',
+      )
+    const resize = new ResizeObserver(() => map.invalidateSize())
+    resize.observe(container.current)
     return () => {
+      resize.disconnect()
       window.clearTimeout(timeout)
       map.remove()
       mapRef.current = null
@@ -91,7 +108,11 @@ export function LocationMap() {
         ref={container}
         className="leaflet-map"
         role="region"
-        aria-label={sampleMode ? 'Map showing fictional sample coordinates in Muscat' : 'Map showing the last wearable GPS coordinates'}
+        aria-label={
+          sampleMode
+            ? 'Map showing fictional sample coordinates'
+            : 'Map showing the last wearable GPS coordinates'
+        }
         style={{ visibility: available && !preview ? 'visible' : 'hidden' }}
       />
       {(!available || preview) && (
@@ -131,7 +152,11 @@ export function LocationMap() {
             </span>
             <strong>
               {!available
-                ? 'GPS location unavailable'
+                ? loading
+                  ? 'Checking uploaded location?'
+                  : retrievalError
+                    ? 'Location retrieval failed'
+                    : 'GPS location unavailable'
                 : !online
                   ? 'Map unavailable offline'
                   : failed
@@ -160,10 +185,14 @@ export function LocationMap() {
       )}
       {available && !preview && (
         <>
-          <span className="map-live-label">{sampleMode ? 'Sample patient location' : 'Wearable GPS location'}</span>
+          <span className="map-live-label">
+            {sampleMode ? 'Sample patient location' : 'Wearable GPS location'}
+          </span>
           <button
             className="map-recenter icon-button"
-            aria-label={sampleMode ? 'Center map on sample patient' : 'Center map on patient location'}
+            aria-label={
+              sampleMode ? 'Center map on sample patient' : 'Center map on patient location'
+            }
             onClick={() => {
               if (location.coordinates) mapRef.current?.setView(location.coordinates, 14)
             }}

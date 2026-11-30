@@ -1,0 +1,3 @@
+# Runtime. The vendored V2 modules and the service use only the standard library,
+# except that zoneinfo needs the IANA time-zone database on Windows.
+tzdata==2025.2

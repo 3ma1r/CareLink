@@ -1,0 +1,25 @@
+.location-refresh {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.location-refresh span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.location-details strong {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .location-layout .location-patient {
+    display: grid;
+    grid-template-columns: 47px minmax(0, 1fr);
+  }
+  .location-layout .location-patient > .button {
+    grid-column: 2;
+    margin-left: 0;
+    justify-self: start;
+  }
+}

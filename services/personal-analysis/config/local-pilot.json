@@ -1,0 +1,26 @@
+{
+  "configVersion": "local-pilot-m1-1",
+  "mode": "synthetic-replay",
+  "host": "127.0.0.1",
+  "port": 8787,
+  "allowedOrigins": [
+    "http://127.0.0.1:4174",
+    "http://localhost:4174",
+    "http://127.0.0.1:3000",
+    "http://localhost:3000"
+  ],
+  "analysis": {
+    "analysisWindowDays": 7,
+    "displayRangeDays": 7,
+    "freshnessHours": { "heart_rate": 1, "spo2": 1, "temperature": 1 },
+    "notes": "Freshness (1 hour per vital) is the only setting that differs from the V2 defaults. Baseline, scoring, recovery and trend settings are V2 defaults and are reported in every response."
+  },
+  "syntheticReplay": {
+    "label": "SYNTHETIC TEST - NOT REAL PATIENT DATA",
+    "patientId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "deviceId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    "defaultScenario": "gap_recovery",
+    "defaultReplayTime": "2030-04-30T11:10:00Z",
+    "notes": "patientId/deviceId are the CareLink test-build constants (src/auth/AuthProvider.tsx, src/device/DeviceProvider.tsx); they identify no real person or wearable."
+  }
+}

@@ -25,19 +25,21 @@ export function mapStoredAlert(row: StoredAlert, measurement?: Measurement): Car
         : null
   const threshold = row.threshold_metadata.threshold
   const vital = row.alert_type === 'vital'
+  const sos = row.alert_type === 'sos'
   const severity =
     row.severity === 'critical' ? 'Critical' : row.severity === 'high' ? 'High' : 'Moderate'
   const status =
     row.status === 'active' ? 'Active' : row.status === 'acknowledged' ? 'Acknowledged' : 'Resolved'
   return {
     id: row.id,
-    type: row.alert_type === 'fall' ? 'fall' : 'reading',
+    type: sos ? 'sos' : row.alert_type === 'fall' ? 'fall' : 'reading',
     title: vital
       ? `${direction === 'Below' ? 'Low' : direction === 'Above' ? 'High' : 'Unusual'} ${label.toLowerCase()}`
-      : 'Fall alert',
+      : sos ? 'SOS request' : 'Fall alert',
     description: vital
       ? `${label} ${direction === 'Below' ? 'dropped below' : direction === 'Above' ? 'rose above' : 'crossed'} the CareLink alert range.`
-      : 'A fall signal needs your attention.',
+      : sos ? 'The wearable SOS button was pressed. Contact the patient.' : 'A fall signal needs your attention.',
+    timeSource: sos && row.threshold_metadata.time_source === 'server_received' ? 'server_received' : 'device_capture',
     thresholdText:
       vital && direction && typeof threshold === 'number' && Number.isFinite(threshold)
         ? `${direction} ${alertValue({ metric: row.metric, observedValue: threshold })}`
@@ -61,7 +63,7 @@ export function mapStoredAlert(row: StoredAlert, measurement?: Measurement): Car
     metric: row.metric,
     ruleId: row.rule_id,
     ruleVersion: row.rule_version,
-    readingId: String(row.source_measurement_id),
+    readingId: row.source_measurement_id === null ? '' : String(row.source_measurement_id),
     deviceId: row.device_id,
     acknowledgedAt: row.acknowledged_at ? Date.parse(row.acknowledged_at) : null,
     resolvedAt: row.resolved_at ? Date.parse(row.resolved_at) : null,

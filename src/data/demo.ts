@@ -35,7 +35,8 @@ export interface CareAlert {
   occurrenceCount?: number
   observedValue?: number | null
   unit?: string | null
-  metric?: 'heart_rate' | 'spo2' | 'temperature' | 'fall'
+  metric?: 'heart_rate' | 'spo2' | 'temperature' | 'fall' | 'sos'
+  timeSource?: 'device_capture' | 'server_received'
   ruleId?: string
   ruleVersion?: number
   thresholdText?: string
